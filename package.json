@@ -1,0 +1,13 @@
+
+{
+  "name": "qubix-backend",
+  "version": "1.0.0",
+  "description": "QUBIX video link API",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": "22.x"
+  }
+}
