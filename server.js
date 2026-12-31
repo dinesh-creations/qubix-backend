@@ -31,6 +31,7 @@ const ALLOWED_HOSTS = [
   "pinterest.com"
 ];
 
+// Validate supported URLs
 function validateLink(link) {
   try {
     if (typeof link !== "string") return false;
@@ -38,11 +39,16 @@ function validateLink(link) {
     const url = new URL(link);
 
     if (url.protocol !== "https:") return false;
+    if (url.username || url.password) return false;
+    if (url.port) return false;
+
+    const hostname = url.hostname.toLowerCase();
 
     return ALLOWED_HOSTS.some(host =>
-      url.hostname === host ||
-      url.hostname.endsWith("." + host)
+      hostname === host ||
+      hostname.endsWith("." + host)
     );
+
   } catch (error) {
     return false;
   }
@@ -107,9 +113,13 @@ app.post("/api/download", (req, res) => {
     id + ".%(ext)s"
   );
 
+  console.log("QUBIX download request received");
+
   execFile(
-    "yt-dlp",
+    "python3",
     [
+      "-m",
+      "yt_dlp",
       "--no-playlist",
       "--no-warnings",
       "--max-filesize",
@@ -129,7 +139,10 @@ app.post("/api/download", (req, res) => {
     (error, stdout, stderr) => {
 
       if (error) {
-        console.error("QUBIX yt-dlp error:", stderr || error.message);
+        console.error(
+          "QUBIX yt-dlp error:",
+          stderr || error.message
+        );
 
         return res.status(422).json({
           success: false,
@@ -137,7 +150,7 @@ app.post("/api/download", (req, res) => {
         });
       }
 
-      const file = stdout.trim().split("\n").pop();
+      const file = stdout.trim().split(/\r?\n/).pop();
 
       if (!file || !fs.existsSync(file)) {
         return res.status(404).json({
@@ -180,5 +193,7 @@ app.get("/files/:filename", (req, res) => {
 
 // Render port binding
 app.listen(PORT, "0.0.0.0", () => {
-  console.log("QUBIX server running on port " + PORT);
+  console.log(
+    "QUBIX server running on port " + PORT
+  );
 });
