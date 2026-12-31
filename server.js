@@ -33,6 +33,8 @@ const ALLOWED_HOSTS = [
 
 function validateLink(link) {
   try {
+    if (typeof link !== "string") return false;
+
     const url = new URL(link);
 
     if (url.protocol !== "https:") return false;
@@ -41,15 +43,17 @@ function validateLink(link) {
       url.hostname === host ||
       url.hostname.endsWith("." + host)
     );
-  } catch (e) {
+  } catch (error) {
     return false;
   }
 }
 
+// Home route
 app.get("/", (req, res) => {
   res.send("QUBIX Backend is Running!");
 });
 
+// Health check
 app.get("/health", (req, res) => {
   res.json({
     success: true,
@@ -58,8 +62,9 @@ app.get("/health", (req, res) => {
   });
 });
 
+// Check video link
 app.post("/api/check", (req, res) => {
-  const link = req.body.link;
+  const link = req.body?.link;
 
   if (!link || !validateLink(link)) {
     return res.status(400).json({
@@ -77,8 +82,9 @@ app.post("/api/check", (req, res) => {
   });
 });
 
+// Download video
 app.post("/api/download", (req, res) => {
-  const link = req.body.link;
+  const link = req.body?.link;
 
   if (!link || !validateLink(link)) {
     return res.status(400).json({
@@ -95,6 +101,7 @@ app.post("/api/download", (req, res) => {
   }
 
   const id = crypto.randomUUID();
+
   const output = path.join(
     DOWNLOAD_DIR,
     id + ".%(ext)s"
@@ -119,9 +126,11 @@ app.post("/api/download", (req, res) => {
       timeout: 180000,
       maxBuffer: 1024 * 1024
     },
-    (error, stdout) => {
+    (error, stdout, stderr) => {
 
       if (error) {
+        console.error("QUBIX yt-dlp error:", stderr || error.message);
+
         return res.status(422).json({
           success: false,
           message: "Video unavailable or unsupported"
@@ -152,10 +161,11 @@ app.post("/api/download", (req, res) => {
   );
 });
 
+// Serve downloaded files
 app.get("/files/:filename", (req, res) => {
   const filename = req.params.filename;
 
-  if (!/^[a-f0-9-]+\.[a-zA-Z0-9]+$/.test(filename)) {
+  if (!/^[a-f0-9-]+\.[a-zA-Z0-9]+$/i.test(filename)) {
     return res.status(400).send("Invalid filename");
   }
 
@@ -168,6 +178,7 @@ app.get("/files/:filename", (req, res) => {
   res.download(file);
 });
 
-app.listen(PORT, () => {
+// Render port binding
+app.listen(PORT, "0.0.0.0", () => {
   console.log("QUBIX server running on port " + PORT);
 });
