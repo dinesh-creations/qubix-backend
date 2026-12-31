@@ -1,114 +1,173 @@
 
-const http = require("http");
+const express = require("express");
+const cors = require("cors");
+const { execFile } = require("child_process");
+const fs = require("fs");
+const path = require("path");
+const crypto = require("crypto");
 
+const app = express();
 const PORT = process.env.PORT || 3000;
 
-function send(res, status, data) {
-  res.writeHead(status, {
-    "Content-Type": "application/json",
-    "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type"
-  });
-  res.end(JSON.stringify(data));
+const DOWNLOAD_DIR = path.join(__dirname, "downloads");
+
+fs.mkdirSync(DOWNLOAD_DIR, { recursive: true });
+
+app.use(cors());
+app.use(express.json({ limit: "1mb" }));
+
+const BASE_URL = process.env.PUBLIC_BASE_URL;
+
+const ALLOWED_HOSTS = [
+  "youtube.com",
+  "youtu.be",
+  "instagram.com",
+  "facebook.com",
+  "fb.watch",
+  "tiktok.com",
+  "x.com",
+  "twitter.com",
+  "reddit.com",
+  "pinterest.com"
+];
+
+function validateLink(link) {
+  try {
+    const url = new URL(link);
+
+    if (url.protocol !== "https:") return false;
+
+    return ALLOWED_HOSTS.some(host =>
+      url.hostname === host ||
+      url.hostname.endsWith("." + host)
+    );
+  } catch (e) {
+    return false;
+  }
 }
 
-function isHost(host, domain) {
-  return host === domain || host.endsWith("." + domain);
-}
+app.get("/", (req, res) => {
+  res.send("QUBIX Backend is Running!");
+});
 
-const server = http.createServer((req, res) => {
-
-  if (req.method === "OPTIONS") {
-    return send(res, 200, { success: true });
-  }
-
-  if (req.method === "GET" && req.url === "/health") {
-    return send(res, 200, {
-      success: true,
-      app: "QUBIX API",
-      status: "online"
-    });
-  }
-
-  if (req.method !== "POST" || req.url !== "/api/check") {
-    return send(res, 404, {
-      success: false,
-      message: "Endpoint not found"
-    });
-  }
-
-  let body = "";
-
-  req.on("data", chunk => {
-    body += chunk;
-    if (body.length > 10000) req.destroy();
-  });
-
-  req.on("end", () => {
-    try {
-      const data = JSON.parse(body);
-      const link = String(data.link || "").trim();
-
-      if (!link || link.length > 4096) {
-        return send(res, 400, {
-          success: false,
-          message: "Invalid video link"
-        });
-      }
-
-      const url = new URL(link);
-
-      if (url.protocol !== "https:" && url.protocol !== "http:") {
-        return send(res, 400, {
-          success: false,
-          message: "Only HTTP and HTTPS links are supported"
-        });
-      }
-
-      if (url.username || url.password) {
-        return send(res, 400, {
-          success: false,
-          message: "Links containing credentials are not supported"
-        });
-      }
-
-      const host = url.hostname.toLowerCase();
-
-      let platform = "website";
-      let message = "Check whether this URL points to an accessible direct video file.";
-
-      if (isHost(host, "youtube.com") || isHost(host, "youtu.be")) {
-        platform = "youtube";
-        message = "Use an authorized YouTube download integration.";
-      } else if (isHost(host, "instagram.com")) {
-        platform = "instagram";
-        message = "Use an authorized Instagram media integration.";
-      } else if (isHost(host, "facebook.com") || isHost(host, "fb.watch")) {
-        platform = "facebook";
-        message = "Use an authorized Facebook media integration.";
-      } else if (isHost(host, "tiktok.com")) {
-        platform = "tiktok";
-        message = "Use an authorized TikTok media integration.";
-      }
-
-      return send(res, 200, {
-        success: true,
-        app: "QUBIX",
-        platform: platform,
-        message: message,
-        requiresAuthorizedMediaSource: platform !== "website"
-      });
-
-    } catch (error) {
-      return send(res, 400, {
-        success: false,
-        message: "Invalid request or URL"
-      });
-    }
+app.get("/health", (req, res) => {
+  res.json({
+    success: true,
+    status: "online",
+    app: "QUBIX"
   });
 });
 
-server.listen(PORT, "0.0.0.0", () => {
-  console.log("QUBIX API running on port " + PORT);
+app.post("/api/check", (req, res) => {
+  const link = req.body.link;
+
+  if (!link || !validateLink(link)) {
+    return res.status(400).json({
+      success: false,
+      message: "Invalid or unsupported link"
+    });
+  }
+
+  const host = new URL(link).hostname;
+
+  res.json({
+    success: true,
+    platform: host,
+    message: "Platform recognized"
+  });
+});
+
+app.post("/api/download", (req, res) => {
+  const link = req.body.link;
+
+  if (!link || !validateLink(link)) {
+    return res.status(400).json({
+      success: false,
+      message: "Invalid video link"
+    });
+  }
+
+  if (!BASE_URL) {
+    return res.status(500).json({
+      success: false,
+      message: "Backend URL is not configured"
+    });
+  }
+
+  const id = crypto.randomUUID();
+  const output = path.join(
+    DOWNLOAD_DIR,
+    id + ".%(ext)s"
+  );
+
+  execFile(
+    "yt-dlp",
+    [
+      "--no-playlist",
+      "--no-warnings",
+      "--max-filesize",
+      "500M",
+      "--format",
+      "best[ext=mp4]/best",
+      "--output",
+      output,
+      "--print",
+      "after_move:filepath",
+      link
+    ],
+    {
+      timeout: 180000,
+      maxBuffer: 1024 * 1024
+    },
+    (error, stdout) => {
+
+      if (error) {
+        return res.status(422).json({
+          success: false,
+          message: "Video unavailable or unsupported"
+        });
+      }
+
+      const file = stdout.trim().split("\n").pop();
+
+      if (!file || !fs.existsSync(file)) {
+        return res.status(404).json({
+          success: false,
+          message: "Video file not found"
+        });
+      }
+
+      const filename = path.basename(file);
+
+      res.json({
+        success: true,
+        downloadUrl:
+          BASE_URL.replace(/\/$/, "") +
+          "/files/" +
+          encodeURIComponent(filename),
+        fileName: "QUBIX_" + filename,
+        mimeType: "video/mp4"
+      });
+    }
+  );
+});
+
+app.get("/files/:filename", (req, res) => {
+  const filename = req.params.filename;
+
+  if (!/^[a-f0-9-]+\.[a-zA-Z0-9]+$/.test(filename)) {
+    return res.status(400).send("Invalid filename");
+  }
+
+  const file = path.join(DOWNLOAD_DIR, filename);
+
+  if (!fs.existsSync(file)) {
+    return res.status(404).send("File not found");
+  }
+
+  res.download(file);
+});
+
+app.listen(PORT, () => {
+  console.log("QUBIX server running on port " + PORT);
 });
