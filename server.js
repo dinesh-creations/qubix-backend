@@ -1,6 +1,8 @@
 
 const express = require("express");
 const cors = require("cors");
+const helmet = require("helmet");
+const rateLimit = require("express-rate-limit");
 const { execFile } = require("child_process");
 const fs = require("fs");
 const path = require("path");
@@ -9,22 +11,69 @@ const crypto = require("crypto");
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-const DOWNLOAD_DIR = path.join(__dirname, "downloads");
+const DOWNLOAD_DIR = path.resolve(__dirname, "downloads");
+const BASE_URL = process.env.PUBLIC_BASE_URL;
+
+const MAX_CONCURRENT_DOWNLOADS = 2;
+const FILE_LIFETIME = 2 * 60 * 60 * 1000;
 
 fs.mkdirSync(DOWNLOAD_DIR, { recursive: true });
 
-app.use(cors());
-app.use(express.json({ limit: "1mb" }));
+app.set("trust proxy", 1);
 
-const BASE_URL = process.env.PUBLIC_BASE_URL;
+// Security headers
+app.use(helmet());
 
-// Instagram only
-const ALLOWED_HOSTS = ["instagram.com"];
+// CORS
+const allowedOrigins = [
+  "https://dinesh-creations.github.io"
+];
 
-// Validate Instagram URLs
+app.use(cors({
+  origin: (origin, callback) => {
+    if (!origin || allowedOrigins.includes(origin)) {
+      return callback(null, true);
+    }
+    return callback(new Error("Origin not allowed"));
+  },
+  methods: ["GET", "POST"],
+  allowedHeaders: ["Content-Type"]
+}));
+
+app.use(express.json({ limit: "10kb" }));
+
+app.use((req, res, next) => {
+  res.setHeader("Cache-Control", "no-store");
+  next();
+});
+
+// Rate limiting
+const checkLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 60,
+  standardHeaders: "draft-8",
+  legacyHeaders: false
+});
+
+const downloadLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: "draft-8",
+  legacyHeaders: false
+});
+
+// Instagram URL validation
+const ALLOWED_HOSTS = [
+  "instagram.com",
+  "www.instagram.com"
+];
+
 function validateLink(link) {
   try {
-    if (typeof link !== "string") return false;
+    if (
+      typeof link !== "string" ||
+      link.length > 2048
+    ) return false;
 
     const url = new URL(link);
 
@@ -32,23 +81,53 @@ function validateLink(link) {
     if (url.username || url.password) return false;
     if (url.port) return false;
 
-    const hostname = url.hostname.toLowerCase();
+    if (!ALLOWED_HOSTS.includes(url.hostname.toLowerCase())) {
+      return false;
+    }
 
-    return ALLOWED_HOSTS.some(host =>
-      hostname === host ||
-      hostname.endsWith("." + host)
-    );
+    if (!/^\/(reel|reels|p|tv|stories)\//i.test(url.pathname)) {
+      return false;
+    }
+
+    return true;
   } catch (error) {
     return false;
   }
 }
 
-// Home route
+// Remove expired files
+function cleanupOldFiles() {
+  try {
+    for (const filename of fs.readdirSync(DOWNLOAD_DIR)) {
+      const file = path.join(DOWNLOAD_DIR, filename);
+
+      try {
+        const stat = fs.statSync(file);
+
+        if (
+          stat.isFile() &&
+          Date.now() - stat.mtimeMs > FILE_LIFETIME
+        ) {
+          fs.unlinkSync(file);
+          console.log("Old QUBIX file removed");
+        }
+      } catch (error) {
+        console.error("Cleanup error");
+      }
+    }
+  } catch (error) {
+    console.error("Cleanup failed");
+  }
+}
+
+cleanupOldFiles();
+
+// Home
 app.get("/", (req, res) => {
-  res.send("QUBIX Backend is Running!");
+  res.send("QUBIX Secure Backend is Running!");
 });
 
-// Health check
+// Health
 app.get("/health", (req, res) => {
   res.json({
     success: true,
@@ -57,11 +136,11 @@ app.get("/health", (req, res) => {
   });
 });
 
-// Check Instagram link
-app.post("/api/check", (req, res) => {
+// Check link
+app.post("/api/check", checkLimiter, (req, res) => {
   const link = req.body?.link;
 
-  if (!link || !validateLink(link)) {
+  if (!validateLink(link)) {
     return res.status(400).json({
       success: false,
       message: "Invalid Instagram link"
@@ -75,11 +154,13 @@ app.post("/api/check", (req, res) => {
   });
 });
 
-// Download Instagram video
-app.post("/api/download", (req, res) => {
+let activeDownloads = 0;
+
+// Download
+app.post("/api/download", downloadLimiter, (req, res) => {
   const link = req.body?.link;
 
-  if (!link || !validateLink(link)) {
+  if (!validateLink(link)) {
     return res.status(400).json({
       success: false,
       message: "Invalid Instagram video link"
@@ -93,23 +174,30 @@ app.post("/api/download", (req, res) => {
     });
   }
 
+  if (activeDownloads >= MAX_CONCURRENT_DOWNLOADS) {
+    return res.status(429).json({
+      success: false,
+      message: "QUBIX server is busy. Try again shortly."
+    });
+  }
+
+  activeDownloads++;
+
+  cleanupOldFiles();
+
   const id = crypto.randomUUID();
-
-  const output = path.join(
-    DOWNLOAD_DIR,
-    id + ".%(ext)s"
-  );
-
+  const output = path.join(DOWNLOAD_DIR, id + ".%(ext)s");
   const startedAt = Date.now();
 
-  console.log("QUBIX download request received");
-  console.log("Processing Instagram video...");
+  console.log("QUBIX download started");
 
   execFile(
     "python3",
     [
       "-m",
       "yt_dlp",
+      "--ignore-config",
+      "--no-cache-dir",
       "--no-playlist",
       "--no-warnings",
       "--quiet",
@@ -120,7 +208,9 @@ app.post("/api/download", (req, res) => {
       "--fragment-retries",
       "2",
       "--concurrent-fragments",
-      "8",
+      "4",
+      "--max-downloads",
+      "1",
       "--max-filesize",
       "500M",
       "--format",
@@ -136,20 +226,15 @@ app.post("/api/download", (req, res) => {
       maxBuffer: 1024 * 1024
     },
     (error, stdout, stderr) => {
+      activeDownloads--;
+
       const processingTime =
         ((Date.now() - startedAt) / 1000).toFixed(2);
 
-      console.log(
-        "QUBIX processing time:",
-        processingTime,
-        "seconds"
-      );
+      console.log("QUBIX processing time:", processingTime);
 
       if (error) {
-        console.error(
-          "QUBIX yt-dlp error:",
-          stderr || error.message
-        );
+        console.error("QUBIX download failed:", error.message);
 
         return res.status(422).json({
           success: false,
@@ -162,10 +247,19 @@ app.post("/api/download", (req, res) => {
         .filter(Boolean)
         .pop();
 
+      if (!file) {
+        return res.status(404).json({
+          success: false,
+          message: "Video file not found"
+        });
+      }
+
+      const resolvedFile = path.resolve(file);
+
       if (
-        !file ||
-        !fs.existsSync(file) ||
-        !file.startsWith(DOWNLOAD_DIR + path.sep)
+        path.dirname(resolvedFile) !== DOWNLOAD_DIR ||
+        !fs.existsSync(resolvedFile) ||
+        !fs.statSync(resolvedFile).isFile()
       ) {
         return res.status(404).json({
           success: false,
@@ -173,7 +267,7 @@ app.post("/api/download", (req, res) => {
         });
       }
 
-      const filename = path.basename(file);
+      const filename = path.basename(resolvedFile);
 
       console.log("QUBIX video ready:", filename);
 
@@ -193,7 +287,7 @@ app.post("/api/download", (req, res) => {
   );
 });
 
-// Serve downloaded videos
+// Serve files
 app.get("/files/:filename", (req, res) => {
   const filename = req.params.filename;
 
@@ -203,14 +297,35 @@ app.get("/files/:filename", (req, res) => {
 
   const file = path.join(DOWNLOAD_DIR, filename);
 
-  if (!fs.existsSync(file)) {
+  if (
+    !fs.existsSync(file) ||
+    !fs.statSync(file).isFile()
+  ) {
     return res.status(404).send("File not found");
   }
 
-  res.download(file, "QUBIX_" + filename);
+  res.setHeader("X-Content-Type-Options", "nosniff");
+
+  res.download(file, "QUBIX_" + filename, (error) => {
+    if (error && !res.headersSent) {
+      res.status(500).send("Download failed");
+    }
+  });
+});
+
+// Error handler
+app.use((err, req, res, next) => {
+  console.error("QUBIX request error:", err.message);
+
+  if (res.headersSent) return next(err);
+
+  res.status(500).json({
+    success: false,
+    message: "Something went wrong"
+  });
 });
 
 // Start server
 app.listen(PORT, "0.0.0.0", () => {
-  console.log("QUBIX server running on port " + PORT);
+  console.log("QUBIX Secure Server running on port " + PORT);
 });
