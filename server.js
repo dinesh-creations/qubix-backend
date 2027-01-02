@@ -18,20 +18,12 @@ app.use(express.json({ limit: "1mb" }));
 
 const BASE_URL = process.env.PUBLIC_BASE_URL;
 
+// Instagram only
 const ALLOWED_HOSTS = [
-  "youtube.com",
-  "youtu.be",
-  "instagram.com",
-  "facebook.com",
-  "fb.watch",
-  "tiktok.com",
-  "x.com",
-  "twitter.com",
-  "reddit.com",
-  "pinterest.com"
+  "instagram.com"
 ];
 
-// Validate supported URLs
+// Validate Instagram URLs
 function validateLink(link) {
   try {
     if (typeof link !== "string") return false;
@@ -68,34 +60,34 @@ app.get("/health", (req, res) => {
   });
 });
 
-// Check video link
+// Check Instagram link
 app.post("/api/check", (req, res) => {
+
   const link = req.body?.link;
 
   if (!link || !validateLink(link)) {
     return res.status(400).json({
       success: false,
-      message: "Invalid or unsupported link"
+      message: "Invalid Instagram link"
     });
   }
 
-  const host = new URL(link).hostname;
-
   res.json({
     success: true,
-    platform: host,
-    message: "Platform recognized"
+    platform: "Instagram",
+    message: "Instagram link recognized"
   });
 });
 
-// Download video
+// Download Instagram video
 app.post("/api/download", (req, res) => {
+
   const link = req.body?.link;
 
   if (!link || !validateLink(link)) {
     return res.status(400).json({
       success: false,
-      message: "Invalid video link"
+      message: "Invalid Instagram video link"
     });
   }
 
@@ -113,32 +105,65 @@ app.post("/api/download", (req, res) => {
     id + ".%(ext)s"
   );
 
+  const startedAt = Date.now();
+
   console.log("QUBIX download request received");
+  console.log("Processing Instagram video...");
 
   execFile(
     "python3",
     [
       "-m",
       "yt_dlp",
+
       "--no-playlist",
       "--no-warnings",
+      "--quiet",
+
+      "--socket-timeout",
+      "15",
+
+      "--retries",
+      "2",
+
+      "--fragment-retries",
+      "2",
+
+      "--concurrent-fragments",
+      "4",
+
       "--max-filesize",
       "500M",
+
       "--format",
       "best[ext=mp4]/best",
+
       "--output",
       output,
+
       "--print",
       "after_move:filepath",
+
       link
     ],
     {
       timeout: 180000,
       maxBuffer: 1024 * 1024
     },
+
     (error, stdout, stderr) => {
 
+      const processingTime =
+        ((Date.now() - startedAt) / 1000).toFixed(2);
+
+      console.log(
+        "QUBIX processing time:",
+        processingTime,
+        "seconds"
+      );
+
       if (error) {
+
         console.error(
           "QUBIX yt-dlp error:",
           stderr || error.message
@@ -150,9 +175,16 @@ app.post("/api/download", (req, res) => {
         });
       }
 
-      const file = stdout.trim().split(/\r?\n/).pop();
+      const file = stdout.trim()
+        .split(/\r?\n/)
+        .filter(Boolean)
+        .pop();
 
-      if (!file || !fs.existsSync(file)) {
+      if (
+        !file ||
+        !fs.existsSync(file) ||
+        !file.startsWith(DOWNLOAD_DIR + path.sep)
+      ) {
         return res.status(404).json({
           success: false,
           message: "Video file not found"
@@ -161,39 +193,58 @@ app.post("/api/download", (req, res) => {
 
       const filename = path.basename(file);
 
-      res.json({
+      console.log(
+        "QUBIX video ready:",
+        filename
+      );
+
+      return res.json({
         success: true,
+
         downloadUrl:
           BASE_URL.replace(/\/$/, "") +
           "/files/" +
           encodeURIComponent(filename),
+
         fileName: "QUBIX_" + filename,
-        mimeType: "video/mp4"
+
+        mimeType: "video/mp4",
+
+        processingTime: processingTime + " seconds"
       });
     }
   );
 });
 
-// Serve downloaded files
+// Serve downloaded videos
 app.get("/files/:filename", (req, res) => {
+
   const filename = req.params.filename;
 
   if (!/^[a-f0-9-]+\.[a-zA-Z0-9]+$/i.test(filename)) {
     return res.status(400).send("Invalid filename");
   }
 
-  const file = path.join(DOWNLOAD_DIR, filename);
+  const file = path.join(
+    DOWNLOAD_DIR,
+    filename
+  );
 
   if (!fs.existsSync(file)) {
     return res.status(404).send("File not found");
   }
 
-  res.download(file);
+  res.download(
+    file,
+    "QUBIX_" + filename
+  );
 });
 
-// Render port binding
+// Start server
 app.listen(PORT, "0.0.0.0", () => {
+
   console.log(
     "QUBIX server running on port " + PORT
   );
+
 });
