@@ -208,8 +208,6 @@ app.post("/api/download", downloadLimiter, (req, res) => {
       "2",
       "--concurrent-fragments",
       "4",
-      "--max-downloads",
-      "1",
       "--max-filesize",
       "500M",
       "--format",
