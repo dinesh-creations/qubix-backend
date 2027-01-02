@@ -21,10 +21,8 @@ fs.mkdirSync(DOWNLOAD_DIR, { recursive: true });
 
 app.set("trust proxy", 1);
 
-// Security headers
 app.use(helmet());
 
-// CORS configuration
 const allowedOrigins = [
   "https://dinesh-creations.github.io",
   "https://hoppscotch.io",
@@ -36,7 +34,6 @@ app.use(cors({
     if (!origin || allowedOrigins.includes(origin)) {
       return callback(null, true);
     }
-
     return callback(new Error("Origin not allowed"));
   },
   methods: ["GET", "POST"],
@@ -115,11 +112,11 @@ function cleanupOldFiles() {
           console.log("Old QUBIX file removed");
         }
       } catch (error) {
-        console.error("Cleanup error");
+        console.error("Cleanup error:", error.message);
       }
     }
   } catch (error) {
-    console.error("Cleanup failed");
+    console.error("Cleanup failed:", error.message);
   }
 }
 
@@ -202,7 +199,7 @@ app.post("/api/download", downloadLimiter, (req, res) => {
       "--no-cache-dir",
       "--no-playlist",
       "--no-warnings",
-      "--quiet",
+      "--verbose",
       "--socket-timeout",
       "15",
       "--retries",
@@ -234,6 +231,10 @@ app.post("/api/download", downloadLimiter, (req, res) => {
         ((Date.now() - startedAt) / 1000).toFixed(2);
 
       console.log("QUBIX processing time:", processingTime);
+
+      if (stderr) {
+        console.log("QUBIX yt-dlp details:", stderr);
+      }
 
       if (error) {
         console.error("QUBIX download failed:", error.message);
