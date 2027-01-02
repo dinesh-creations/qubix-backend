@@ -24,9 +24,11 @@ app.set("trust proxy", 1);
 // Security headers
 app.use(helmet());
 
-// CORS
+// CORS configuration
 const allowedOrigins = [
-  "https://dinesh-creations.github.io"
+  "https://dinesh-creations.github.io",
+  "https://hoppscotch.io",
+  "https://app.hoppscotch.io"
 ];
 
 app.use(cors({
@@ -34,6 +36,7 @@ app.use(cors({
     if (!origin || allowedOrigins.includes(origin)) {
       return callback(null, true);
     }
+
     return callback(new Error("Origin not allowed"));
   },
   methods: ["GET", "POST"],
@@ -62,7 +65,7 @@ const downloadLimiter = rateLimit({
   legacyHeaders: false
 });
 
-// Instagram URL validation
+// Instagram only
 const ALLOWED_HOSTS = [
   "instagram.com",
   "www.instagram.com"
@@ -95,7 +98,7 @@ function validateLink(link) {
   }
 }
 
-// Remove expired files
+// Cleanup old files
 function cleanupOldFiles() {
   try {
     for (const filename of fs.readdirSync(DOWNLOAD_DIR)) {
@@ -127,7 +130,7 @@ app.get("/", (req, res) => {
   res.send("QUBIX Secure Backend is Running!");
 });
 
-// Health
+// Health check
 app.get("/health", (req, res) => {
   res.json({
     success: true,
@@ -136,7 +139,7 @@ app.get("/health", (req, res) => {
   });
 });
 
-// Check link
+// Check Instagram link
 app.post("/api/check", checkLimiter, (req, res) => {
   const link = req.body?.link;
 
@@ -156,7 +159,7 @@ app.post("/api/check", checkLimiter, (req, res) => {
 
 let activeDownloads = 0;
 
-// Download
+// Download Instagram video
 app.post("/api/download", downloadLimiter, (req, res) => {
   const link = req.body?.link;
 
@@ -182,7 +185,6 @@ app.post("/api/download", downloadLimiter, (req, res) => {
   }
 
   activeDownloads++;
-
   cleanupOldFiles();
 
   const id = crypto.randomUUID();
@@ -287,7 +289,7 @@ app.post("/api/download", downloadLimiter, (req, res) => {
   );
 });
 
-// Serve files
+// Secure file delivery
 app.get("/files/:filename", (req, res) => {
   const filename = req.params.filename;
 
