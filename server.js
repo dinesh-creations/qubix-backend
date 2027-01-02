@@ -19,9 +19,7 @@ app.use(express.json({ limit: "1mb" }));
 const BASE_URL = process.env.PUBLIC_BASE_URL;
 
 // Instagram only
-const ALLOWED_HOSTS = [
-  "instagram.com"
-];
+const ALLOWED_HOSTS = ["instagram.com"];
 
 // Validate Instagram URLs
 function validateLink(link) {
@@ -40,7 +38,6 @@ function validateLink(link) {
       hostname === host ||
       hostname.endsWith("." + host)
     );
-
   } catch (error) {
     return false;
   }
@@ -62,7 +59,6 @@ app.get("/health", (req, res) => {
 
 // Check Instagram link
 app.post("/api/check", (req, res) => {
-
   const link = req.body?.link;
 
   if (!link || !validateLink(link)) {
@@ -81,7 +77,6 @@ app.post("/api/check", (req, res) => {
 
 // Download Instagram video
 app.post("/api/download", (req, res) => {
-
   const link = req.body?.link;
 
   if (!link || !validateLink(link)) {
@@ -115,44 +110,32 @@ app.post("/api/download", (req, res) => {
     [
       "-m",
       "yt_dlp",
-
       "--no-playlist",
       "--no-warnings",
       "--quiet",
-
       "--socket-timeout",
       "15",
-
       "--retries",
       "2",
-
       "--fragment-retries",
       "2",
-
       "--concurrent-fragments",
-      "4",
-
+      "8",
       "--max-filesize",
       "500M",
-
       "--format",
       "best[ext=mp4]/best",
-
       "--output",
       output,
-
       "--print",
       "after_move:filepath",
-
       link
     ],
     {
       timeout: 180000,
       maxBuffer: 1024 * 1024
     },
-
     (error, stdout, stderr) => {
-
       const processingTime =
         ((Date.now() - startedAt) / 1000).toFixed(2);
 
@@ -163,7 +146,6 @@ app.post("/api/download", (req, res) => {
       );
 
       if (error) {
-
         console.error(
           "QUBIX yt-dlp error:",
           stderr || error.message
@@ -193,23 +175,18 @@ app.post("/api/download", (req, res) => {
 
       const filename = path.basename(file);
 
-      console.log(
-        "QUBIX video ready:",
-        filename
-      );
+      console.log("QUBIX video ready:", filename);
 
       return res.json({
         success: true,
-
         downloadUrl:
           BASE_URL.replace(/\/$/, "") +
           "/files/" +
           encodeURIComponent(filename),
-
         fileName: "QUBIX_" + filename,
-
-        mimeType: "video/mp4",
-
+        mimeType: filename.endsWith(".mp4")
+          ? "video/mp4"
+          : "application/octet-stream",
         processingTime: processingTime + " seconds"
       });
     }
@@ -218,33 +195,22 @@ app.post("/api/download", (req, res) => {
 
 // Serve downloaded videos
 app.get("/files/:filename", (req, res) => {
-
   const filename = req.params.filename;
 
   if (!/^[a-f0-9-]+\.[a-zA-Z0-9]+$/i.test(filename)) {
     return res.status(400).send("Invalid filename");
   }
 
-  const file = path.join(
-    DOWNLOAD_DIR,
-    filename
-  );
+  const file = path.join(DOWNLOAD_DIR, filename);
 
   if (!fs.existsSync(file)) {
     return res.status(404).send("File not found");
   }
 
-  res.download(
-    file,
-    "QUBIX_" + filename
-  );
+  res.download(file, "QUBIX_" + filename);
 });
 
 // Start server
 app.listen(PORT, "0.0.0.0", () => {
-
-  console.log(
-    "QUBIX server running on port " + PORT
-  );
-
+  console.log("QUBIX server running on port " + PORT);
 });
