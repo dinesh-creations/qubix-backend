@@ -11,6 +11,7 @@ const crypto = require("crypto");
 const app = express();
 
 const PORT = process.env.PORT || 3000;
+
 const PUBLIC_BASE_URL = (
   process.env.PUBLIC_BASE_URL ||
   "https://qubix-backend-m0ra.onrender.com"
@@ -177,12 +178,34 @@ app.post(
   downloadLimiter,
   (req, res) => {
     const startedAt = Date.now();
+
     const link = req.body && req.body.link;
+    const quality =
+      (req.body && req.body.quality) || "Auto";
 
     if (!link || !isValidInstagramUrl(link)) {
       return res.status(400).json({
         success: false,
         error: "Invalid Instagram link"
+      });
+    }
+
+    const qualityLimits = {
+      "Auto": null,
+      "1080p": 1080,
+      "720p": 720,
+      "480p": 480
+    };
+
+    if (
+      !Object.prototype.hasOwnProperty.call(
+        qualityLimits,
+        quality
+      )
+    ) {
+      return res.status(400).json({
+        success: false,
+        error: "Invalid video quality"
       });
     }
 
@@ -204,6 +227,18 @@ app.post(
       id + ".%(ext)s"
     );
 
+    let formatSelector;
+
+    if (qualityLimits[quality] === null) {
+      formatSelector = "best[ext=mp4]/best";
+    } else {
+      const maxHeight = qualityLimits[quality];
+
+      formatSelector =
+        "best[height<=" + maxHeight + "][ext=mp4]" +
+        "/best[height<=" + maxHeight + "]";
+    }
+
     const args = [
       "--ignore-config",
       "--no-cache-dir",
@@ -220,7 +255,7 @@ app.post(
       "--max-filesize",
       "500M",
       "--format",
-      "best[ext=mp4]/best",
+      formatSelector,
       "--output",
       outputTemplate,
       "--print",
@@ -228,7 +263,10 @@ app.post(
       link
     ];
 
-    console.log("QUBIX download started");
+    console.log(
+      "QUBIX download started. Quality:",
+      quality
+    );
 
     execFile(
       "python3",
@@ -262,12 +300,13 @@ app.post(
           .trim()
           .split(/\r?\n/);
 
-        const finalPath = outputLines[
-          outputLines.length - 1
-        ];
+        const finalPath =
+          outputLines[outputLines.length - 1];
 
         if (!finalPath) {
-          console.log("QUBIX: No output file path returned");
+          console.log(
+            "QUBIX: No output file path returned"
+          );
 
           return res.status(422).json({
             success: false,
@@ -279,11 +318,15 @@ app.post(
         const resolvedDir = path.resolve(DOWNLOAD_DIR);
 
         if (
-          !resolvedPath.startsWith(resolvedDir + path.sep) ||
+          !resolvedPath.startsWith(
+            resolvedDir + path.sep
+          ) ||
           !fs.existsSync(resolvedPath) ||
           !fs.statSync(resolvedPath).isFile()
         ) {
-          console.log("QUBIX: Invalid or missing output file");
+          console.log(
+            "QUBIX: Invalid or missing output file"
+          );
 
           return res.status(422).json({
             success: false,
@@ -292,7 +335,9 @@ app.post(
         }
 
         const fileName = path.basename(resolvedPath);
-        const extension = path.extname(fileName).toLowerCase();
+
+        const extension =
+          path.extname(fileName).toLowerCase();
 
         const mimeTypes = {
           ".mp4": "video/mp4",
@@ -302,19 +347,25 @@ app.post(
         };
 
         const mimeType =
-          mimeTypes[extension] || "application/octet-stream";
+          mimeTypes[extension] ||
+          "application/octet-stream";
 
         const downloadUrl =
-          PUBLIC_BASE_URL + "/files/" +
+          PUBLIC_BASE_URL +
+          "/files/" +
           encodeURIComponent(fileName);
 
-        console.log("QUBIX download successful:", fileName);
+        console.log(
+          "QUBIX download successful:",
+          fileName
+        );
 
         return res.json({
           success: true,
           downloadUrl: downloadUrl,
           fileName: fileName,
-          mimeType: mimeType
+          mimeType: mimeType,
+          selectedQuality: quality
         });
       }
     );
@@ -325,7 +376,9 @@ app.get("/files/:filename", (req, res) => {
   const fileName = req.params.filename;
 
   if (
-    !/^[a-f0-9-]{36}\.(mp4|webm|mkv|mov)$/i.test(fileName)
+    !/^[a-f0-9-]{36}\.(mp4|webm|mkv|mov)$/i.test(
+      fileName
+    )
   ) {
     return res.status(400).json({
       success: false,
@@ -333,7 +386,10 @@ app.get("/files/:filename", (req, res) => {
     });
   }
 
-  const filePath = path.join(DOWNLOAD_DIR, fileName);
+  const filePath = path.join(
+    DOWNLOAD_DIR,
+    fileName
+  );
 
   if (!fs.existsSync(filePath)) {
     return res.status(404).json({
@@ -351,7 +407,10 @@ app.get("/files/:filename", (req, res) => {
 });
 
 app.use((err, req, res, next) => {
-  console.log("QUBIX server error:", err.message);
+  console.log(
+    "QUBIX server error:",
+    err.message
+  );
 
   if (res.headersSent) {
     return next(err);
@@ -364,5 +423,7 @@ app.use((err, req, res, next) => {
 });
 
 app.listen(PORT, "0.0.0.0", () => {
-  console.log("QUBIX Secure Server running on port " + PORT);
+  console.log(
+    "QUBIX Secure Server running on port " + PORT
+  );
 });
