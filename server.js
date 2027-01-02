@@ -229,14 +229,15 @@ app.post(
 
     let formatSelector;
 
-    if (qualityLimits[quality] === null) {
+    if (quality === "Auto") {
       formatSelector = "best[ext=mp4]/best";
     } else {
       const maxHeight = qualityLimits[quality];
 
       formatSelector =
         "best[height<=" + maxHeight + "][ext=mp4]" +
-        "/best[height<=" + maxHeight + "]";
+        "/best[height<=" + maxHeight + "]" +
+        "/best";
     }
 
     const args = [
@@ -265,7 +266,9 @@ app.post(
 
     console.log(
       "QUBIX download started. Quality:",
-      quality
+      quality,
+      "Format:",
+      formatSelector
     );
 
     execFile(
@@ -357,7 +360,9 @@ app.post(
 
         console.log(
           "QUBIX download successful:",
-          fileName
+          fileName,
+          "Requested quality:",
+          quality
         );
 
         return res.json({
